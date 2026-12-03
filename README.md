@@ -12,6 +12,17 @@
 - `PORT=8080 SURVEY_DB=./survey.sqlite npm start` 在本机启动服务。`SURVEY_DB` 省略时使用内存台账，`SURVEY_CATALOG` 可指定图录文件，缺省图录见 `examples/catalog.json`。
 - `npm run field -- --help` 查看离线命令。带台账的命令使用同一个 `SURVEY_DB`。凭单可以独立复核。
 
+### 离线踏勘与回网核对
+
+踏勘队进入无网路段前，可用 `npm run field -- packet-export <actor> <case> <terminal> <output.json>` 从已签发许可导出有限范围的现场材料。材料包绑定 `case,revision,permitDigest` 和终端，只含该版本路线列出的路段与站点；它不授权跨另一版本，也不授权追加路段。
+
+- 现场用 `log <packet.json> <terminal> <events.json> <output.json>` 把多台终端记载的 `enter,leave,observe,finish` 事件组成带回传指纹的批次，`verify-batch <batch.json>` 可在无台账时独立核对批次摘要。事件时间必须落在采集窗口内，引用的路段序号和站点必须在材料包范围内。
+- 回网后用 `sync <actor> <batch.json> <key>` 提交，或直接 `POST /commands` 发送 `sync` 操作。服务端重新校验凭证指纹、版本、终端身份和时间，事件时间不得晚于回传时刻；同一批次编号重复回传会被拒绝，操作键重放仍返回原回执。
+- 同一次原路许可的多台终端可以重传共同见过的事件。核对区分四类入场：`admitted`（当时有资格）、`entered-before-closure`（封闭生效前已进入）、`attempted-after-closure`（获知封闭后仍尝试进入）、`indeterminate`（缺少确定先后的证据）。时间或操作者互相冲突的入场生成争议，交该路段指定管理人用 `adjudicate`（`accept/reject`）裁定；可独立证明的匹配事实保留并照常采纳。只有退出没有入场生成 `unmatched-exit`，退出早于入场生成 `order-unknown`。
+- 离线观察只有在能匹配已采纳的到访出入时才标记采纳，紧急观察缺到访证据时保持待核。
+- 服务端继续按当前台账安排其他队伍。离线核对确认某队未按时退出且仍有人在场时，占用表和容量检查按保守口径计入实际在场，并对尚未开始、同路段受影响的许可生成 `permit-impact` 单独提示；另一队已经办完的现场凭证不回写、不撤销。
+- `GET /cases/{id}/field-reconciliation` 查看按许可版本组织的核对结论，`GET /reconcile?start=&end=` 在既有差异表中附带离线核对、争议和影响提示，`GET /shift` 的交班记录同时列出可采纳的原始出入与观察、尚未厘清的争议和影响提示。争议一经裁定即固定，后续重复回传不再改变结论。
+
 服务仅监听 `127.0.0.1`。供受信本地操作者使用。业务角色由图录规定，请求头 `X-Survey-Actor` 表示已经由调用端识别的操作者。向远端开放前需要外部身份校验。封存的 SHA-256 用于比较内容完整性。凭单接收方应从可信渠道核对摘要。
 
 ## 图录和时间
@@ -29,6 +40,7 @@
 3. 引导员凭 `case,revision,digest` 在计划开始分钟 `checkIn`。按路段序号 `leg` 从 0 开始登记 `enter` 和 `leave`。进入需要与计划分钟一致并通过现场容量检查，退出以实际时间记账。封闭影响途中人员时可以登记退出。清空现场后用 `finish` 交接，按 `disposition` 记录正常完成或在实际到达的站点提前结束，提前结束须附 `note`。当错过后续预约时，可以记录实际退出并提前结束。
 4. 申请人或引导员可用 `observe` 留下观察，包含 `case,revision,id,post,visit,category,severity,note,refs`。到访序号来自实际通行，紧急观察须提供附件的媒体类型和指纹。管理人通过 `review` 写入 `observation,result,note`。访问过的经停点需有已接受的记录，所有紧急记录须被复核通过。调度员完成现场交接后可 `seal`。凭单的完整或部分结论来自交接结果，普通待跟进记录可继续在凭单列示。
 5. 变更产生个人通知，可用 `acknowledge` 提交 `delivery` 编号确认到达。确认通知与同意路线分开。
+6. 离线终端用 `sync` 提交 `batch` 现场批次，管理人用 `adjudicate` 提交 `dispute,decision,note` 裁定入场或时序争议。离线材料的范围、核对口径和容量影响见下文“离线踏勘与回网核对”。
 
 ## 查询
 
@@ -38,5 +50,6 @@
 - `GET /reaches/{id}/occupancy?start=20&end=40` 区分预约、实际占用和剩余量。
 - `GET /readiness?start=18&end=45&alternatives=true` 按现场风险排列，并可预览暂停计划的替代路线。
 - `GET /notices`、`GET /shift`、`GET /reconcile` 使用 `start,end` 查询封闭、交班及现场差异。
+- `GET /cases/{id}/field-reconciliation` 按许可版本查看离线回传的采纳事实、待裁定争议和影响提示。
 - `GET /cases/{id}/dossier` 读取观察与复核，`GET /cases/{id}/closeout` 由申请团队或调度员导出完整封存凭单。
 - `npm run field -- verify <closeout.json>` 检查材料与签发摘要是否一致。

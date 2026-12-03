@@ -4,6 +4,7 @@ import type { Case, Interval, State } from '../domain/model.js';
 import { occupant, reserved } from '../routing/availability.js';
 import { plan } from '../routing/planner.js';
 import { fingerprint } from '../workflow/journal.js';
+import { reconcileCase } from '../workflow/offline.js';
 
 export function preview(state: State, actor: string, input: unknown) {
   requireCondition(principal(state.catalog, actor).role === 'crew',
@@ -89,7 +90,7 @@ interface Use extends Interval {
   underway: boolean;
 }
 
-function useOf(record: Case, reach: string, window: Interval, now: number): Use[] {
+function useOf(record: Case, reach: string, window: Interval, now: number, state: State): Use[] {
   if (occupant(record, reach)) {
     const entry = record.travel.inside!;
     const part = { start: entry.at, end: Math.max(window.end, now + 1) };
@@ -100,6 +101,17 @@ function useOf(record: Case, reach: string, window: Interval, now: number): Use[
       }];
     }
     return [];
+  }
+  if (!occupant(record, reach)) {
+    const summary = reconcileCase(state, record);
+    const offline = summary.present.find(item => item.reach === reach);
+    if (offline) {
+      const part = { start: offline.since, end: Math.max(window.end, now + 1) };
+      if (overlaps(part, window)) {
+        return [{ ...part, id: record.request.id, people: offline.people, phase: record.phase, underway: true }];
+      }
+      return [];
+    }
   }
   if (!reserved(record, now)) return [];
   return record.plan.legs.slice(record.travel.cursor).flatMap(leg =>
@@ -146,7 +158,7 @@ export function occupancy(state: State, actor: string, reachId: string, start: n
     'actor-not-allowed', '只有调度员和路段管理人可查询占用表', 403);
   int(end, 'end', start + 1, start + 360);
   const window = { start, end };
-  const usage = state.cases.flatMap(record => useOf(record, reachId, window, state.lastAt));
+  const usage = state.cases.flatMap(record => useOf(record, reachId, window, state.lastAt, state));
   return { version: state.version, reach: reachId, capacity: reach.capacity, window,
     bands: capacityChanges(usage, window, reach.capacity),
     uses: usage,
@@ -163,6 +175,8 @@ export function shiftRegister(state: State, actor: string, start: number, end: n
   const needsAttention = state.cases.filter(record => record.travel.inside ||
     record.phase === 'suspended' || (record.phase === 'active' && record.plan.end < state.lastAt));
   const planOverlap = state.cases.filter(record => overlaps(record.plan, window));
+  const offlineCases = [...new Set(state.fieldLog.batches.map(batch => batch.case))];
+  const field = offlineCases.map(caseId => reconcileCase(state, findCase(state, caseId)));
   const value = {
     version: state.version,
     at: state.lastAt,
@@ -172,6 +186,9 @@ export function shiftRegister(state: State, actor: string, start: number, end: n
       id: record.request.id, phase: record.phase, plan: record.plan, revision: record.revision,
       receipt: record.receipt?.digest ?? null, crossingCount: record.travel.crossings.length,
     })),
+    fieldReconciliation: field,
+    openDisputes: state.fieldLog.disputes.filter(item => item.decision === undefined),
+    advisories: state.fieldLog.advisories,
     carryForward: needsAttention.map(item => ({
       id: item.request.id, phase: item.phase, caseRevision: item.revision, inside: item.travel.inside ?? null,
       nextReach: item.plan.legs[item.travel.cursor]?.reach ?? null, endReason: item.endReason ?? null,

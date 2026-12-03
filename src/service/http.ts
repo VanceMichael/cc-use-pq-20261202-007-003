@@ -8,7 +8,7 @@ import {
   catalogView, details, noticeView, occupancy, personalInbox, preview, queueView, shiftRegister, timeline,
 } from './views.js';
 import { portableCloseout, viewDossier } from './evidence-export.js';
-import { fieldPacket, reconcile } from './reconciliation.js';
+import { caseReconciliation, fieldPacket, reconcile } from './reconciliation.js';
 
 const limit = 1_048_576;
 
@@ -122,7 +122,8 @@ async function handle(ledger: Ledger, request: IncomingMessage, response: Server
   const list = new Set(['catalog', 'inbox', 'cases', 'notices', 'shift', 'reconcile', 'readiness']);
   const exists = (parts.length === 1 && list.has(resource)) ||
     (parts.length === 2 && resource === 'cases' && Boolean(ref)) ||
-    (parts.length === 3 && resource === 'cases' && Boolean(ref) && ['history', 'packet', 'dossier', 'closeout'].includes(action)) ||
+    (parts.length === 3 && resource === 'cases' && Boolean(ref) &&
+      ['history', 'packet', 'dossier', 'closeout', 'field-reconciliation'].includes(action)) ||
     (parts.length === 3 && resource === 'reaches' && Boolean(ref) && action === 'occupancy');
   requireCondition(exists, 'missing-route', '此资源不存在', 404);
   requireVerb(request, response, 'GET');
@@ -151,6 +152,7 @@ async function handle(ledger: Ledger, request: IncomingMessage, response: Server
       } else {
         query(search, []);
         const result = action === 'packet' ? fieldPacket(state, actor, ref) :
+          action === 'field-reconciliation' ? caseReconciliation(state, actor, ref) :
           action === 'dossier' ? viewDossier(state, actor, ref) :
           action === 'closeout' ? portableCloseout(state, actor, ref) : details(state, actor, ref);
         reply(response, 200, result);

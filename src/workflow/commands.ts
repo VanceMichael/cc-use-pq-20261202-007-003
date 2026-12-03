@@ -7,6 +7,7 @@ import { acknowledge } from './journal.js';
 import { announce, lift } from './closures.js';
 import { cancel, confirm, expire, hold, issue, recover } from './permits.js';
 import { checkIn, enter, finish, leave } from './fieldwork.js';
+import { adjudicateDispute, syncFieldLog } from './offline.js';
 
 interface Shape {
   operation: string;
@@ -101,6 +102,16 @@ const operations: Record<string, Handler> = {
   acknowledge(state, actor, data) {
     fields(data, ['delivery'], 'input');
     return acknowledge(state, actor, int(data.delivery, 'delivery', 1, Number.MAX_SAFE_INTEGER));
+  },
+  sync(state, actor, data) {
+    fields(data, ['batch'], 'input');
+    return syncFieldLog(state, actor, data.batch);
+  },
+  adjudicate(state, actor, data) {
+    fields(data, ['dispute', 'decision', 'note'], 'input');
+    const note = data.note === undefined ? undefined : string(data.note, 'note', 1, 500);
+    return adjudicateDispute(state, actor, id(data.dispute, 'dispute'),
+      choose(data.decision, ['accept', 'reject'], 'decision'), note);
   },
   tick(state, actor, data) {
     fields(data, [], 'input');

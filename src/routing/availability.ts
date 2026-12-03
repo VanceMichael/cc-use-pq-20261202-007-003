@@ -1,5 +1,6 @@
 import { encloses, live, overlaps, pointIn } from '../domain/model.js';
 import type { Case, Closure, Escort, Interval, Reach, State } from '../domain/model.js';
+import { reconcileCase } from '../workflow/offline.js';
 
 export function blockage(closures: Closure[], reach: string, segment: Interval) {
   return closures.filter(item => item.reach === reach &&
@@ -109,6 +110,14 @@ export function openFor(reach: Reach, part: Interval) {
 }
 
 export function actualPeople(state: State, reach: string, except: string) {
-  return state.cases.reduce((sum, item) =>
+  let people = state.cases.reduce((sum, item) =>
     item.request.id !== except && occupant(item, reach) ? sum + item.request.party : sum, 0);
+  for (const item of state.cases) {
+    if (item.request.id === except) continue;
+    const summary = reconcileCase(state, item);
+    for (const occupancy of summary.present) {
+      if (occupancy.reach === reach) people += occupancy.people;
+    }
+  }
+  return people;
 }

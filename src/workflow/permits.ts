@@ -34,6 +34,7 @@ export function hold(state: State, actor: string, request: Request, expiresIn: n
     confirmations: {},
     suspensions: [],
     travel: { cursor: 0, crossings: [] },
+    supersededPlans: [],
     changedAt: state.lastAt,
   };
   state.cases.push(record);
@@ -110,6 +111,7 @@ export function recover(state: State, actor: string, caseId: string, revision: n
   const previous = { plan: record.plan, receipt: record.receipt, revision: record.revision };
   const itinerary = schedule(state, record.request, caseId);
   const oldHolders = holders(state, record);
+  record.supersededPlans.push(record.plan);
   record.plan = itinerary;
   if (record.receipt) record.superseded.push(record.receipt);
   delete record.receipt;
